@@ -10,6 +10,47 @@
 2. 故障连线修订
 3. 多路径闭包维护
 4. 影响范围核查
+5. 双端离线修订合并（边级三方合并 · 成环整退 · 幂等回执 · 版本链 CAS）
+
+## 双端离线合并
+
+两组技师拿同一份返修底稿（共同祖先 `base`）离线各自改连线，交班时合并成一份可直接核查的新底稿。
+入口为 `POST /api/merges`，操作员或管理员可用。
+
+- **各自无环**：每端的 add/remove 操作序先独立应用并做无环校验，单侧成环或操作非法（未知节点、自环、重复加、拆空线）直接 `400`，不落任何记录。
+- **边级三方合并**：按边对基线与两端终态分类。两端一致拆线则采纳；只有一端新增则采纳；
+  一端拆线而另一端保留/接回、或两端各自新增同一条线，记为边冲突，回执报出具体 `parent/child` 与原因
+  （`remove_vs_readd`、`remove_vs_keep`、`keep_vs_remove`、`added_by_both`）。
+- **合起来成环整份退回**：边冲突清空后再对合并图做环检测，成环则整单 `409` 退回并随回执报出环上的边，
+  不产生新底稿，现用底稿照常可查。
+- **版本链与并发保护**：`input_batches` 以 `root_id` 串成版本链，每次成功合并写入 `version+1` 的新底稿。
+  请求须携带 `base_version`；事务内锁定版本链头部（PostgreSQL `FOR UPDATE`），若期间已有新版生效
+  （头部版本不符），本次合并以 `version_conflict` 退回，已生效改动不会被覆盖。
+- **幂等重试**：请求带 `idempotency_key`。同一键的重试不新增底稿，回放原回执（成功或失败均回放），
+  回执 `replayed=true`，响应头 `Idempotent-Replay: true`。失败回执在独立事务持久化，因此冲突重试仍给原回执。
+- 辅助接口：`GET /api/merges/{key}` 取回执；`GET /api/batches/{id}/lineage` 看同一版本链的全部底稿版本。
+
+```json
+{
+  "base_id": "<底稿 ID>",
+  "base_version": 0,
+  "idempotency_key": "shift-2026-11-28-merge-01",
+  "side_a": [{"action": "remove", "parent": "MOD-DSP", "child": "PCB-42"}],
+  "side_b": [
+    {"action": "remove", "parent": "MOD-DSP", "child": "PCB-42"},
+    {"action": "add", "parent": "MOD-DSP", "child": "PCB-42"}
+  ]
+}
+```
+上例中 A 端拆线、B 端拆后接回，回执 `409` 且 `reason=remove_vs_readd`，指明冲突线 `MOD-DSP -> PCB-42`。
+
+## 本地测试
+
+无容器环境下后端回退到进程内 SQLite（`StaticPool` 共享连接），纯领域逻辑不依赖数据库：
+
+```bash
+cd backend && python3 -m pytest tests/ -q
+```
 
 ## 核心机制
 

@@ -27,8 +27,8 @@ class Payload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     repair_ticket: Code
     components: Annotated[list[Component], Field(min_length=2, max_length=36)]
-    baseline: Annotated[list[Link], Field(max_length=144)]
-    adjustments: Annotated[list[Adjustment], Field(min_length=1, max_length=36)]
+    baseline: Annotated[list[Link], Field(max_length=256)]
+    adjustments: Annotated[list[Adjustment], Field(max_length=72)]
     suspect: Code
 
     @model_validator(mode="after")

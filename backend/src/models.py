@@ -1,5 +1,6 @@
 from sqlalchemy import (
-    JSON, BigInteger, Boolean, Column, ForeignKey, Index, Integer, MetaData, String, Table, Text,
+    JSON, BigInteger, Boolean, Column, ForeignKey, Index, Integer, MetaData,
+    String, Table, Text, UniqueConstraint,
 )
 
 
@@ -19,6 +20,24 @@ inputs = Table(
     Column("payload", JSON, nullable=False),
     Column("is_demo", Boolean, nullable=False),
     Column("created_at_ms", BigInteger, nullable=False),
+    # 合并版本链：同一根底稿每次成功合并产生一个新版本，version 从 0 起单调递增
+    Column("version", Integer, nullable=False, server_default="0"),
+    Column("root_id", String(36), ForeignKey("input_batches.id")),
+    Column("base_id", String(36), ForeignKey("input_batches.id")),
+    UniqueConstraint("root_id", "version", name="uq_batch_lineage_version"),
+)
+# 合并回执：以幂等键为唯一约束，重试只回放原回执，不新增底稿
+merge_receipts = Table(
+    "merge_receipts", metadata,
+    Column("id", String(36), primary_key=True),
+    Column("idempotency_key", String(80), nullable=False, unique=True),
+    Column("base_id", String(36), ForeignKey("input_batches.id"), nullable=False),
+    Column("base_version", Integer, nullable=False),
+    Column("actor", String(160), ForeignKey("users.email"), nullable=False),
+    Column("status", String(24), nullable=False),  # merged / conflict / rejected
+    Column("receipt", JSON, nullable=False),
+    Column("created_at_ms", BigInteger, nullable=False),
+    Index("merge_receipts_base", "base_id", "created_at_ms"),
 )
 runs = Table(
     "runs", metadata,
